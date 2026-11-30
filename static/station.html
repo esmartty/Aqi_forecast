@@ -166,6 +166,7 @@
         <div class="button-row" style="display:flex; gap:12px; flex-wrap:wrap; margin-top:12px;">
           <button id="show-roads" class="action-button" disabled>Show roads</button>
           <button id="show-roads-db" class="action-button" disabled>Show roads from db</button>
+          <button id="show-selected-segments" class="action-button" disabled>Show sample segments for this station</button>
           <button id="clean-visualizations" class="action-button" disabled>Clean</button>
         </div>
       </div>
@@ -188,6 +189,8 @@
   <script>
     let map;
     let roadLayer;
+    let selectedSegmentLayer;
+    let selectedSegmentsLoaded = false;
     let stationMarker;
     let currentStation;
     let pillarCheckboxes = {};
@@ -217,6 +220,8 @@
         attribution: '&copy; OpenStreetMap contributors'
       }).addTo(map);
       roadLayer = L.layerGroup().addTo(map);
+      selectedSegmentLayer = L.layerGroup();
+      selectedSegmentsLoaded = false;
     }
 
     function renderMap(station) {
@@ -224,6 +229,7 @@
         showStatus('Station has no valid coordinates to render a map marker.');
         $('#show-roads').prop('disabled', true);
         $('#show-roads-db').prop('disabled', true);
+        $('#show-selected-segments').prop('disabled', true);
         $('#clean-visualizations').prop('disabled', true);
         return;
       }
@@ -234,6 +240,7 @@
         .openPopup();
       $('#show-roads').prop('disabled', false);
       $('#show-roads-db').prop('disabled', false);
+      $('#show-selected-segments').prop('disabled', false);
       $('#clean-visualizations').prop('disabled', false);
       showStatus('Station loaded. Click Show roads to visualize nearby road segments.');
     }
@@ -440,9 +447,100 @@
       if (roadLayer) {
         roadLayer.clearLayers();
       }
+      if (selectedSegmentLayer) {
+        selectedSegmentLayer.clearLayers();
+        map.removeLayer(selectedSegmentLayer);
+        selectedSegmentsLoaded = false;
+        $('#show-selected-segments').text('Show sample segments for this station');
+      }
       Object.keys(pillarRoadEntries).forEach(key => delete pillarRoadEntries[key]);
       updatePillarList();
       showStatus('Cleared road visualizations. Station marker remains visible.');
+    }
+
+    function loadSelectedSegments(stationId) {
+      const button = $('#show-selected-segments');
+      if (map.hasLayer(selectedSegmentLayer)) {
+        map.removeLayer(selectedSegmentLayer);
+        button.text('Show sample segments for this station');
+        showStatus('Selected sample segments hidden.');
+        return;
+      }
+      if (selectedSegmentsLoaded) {
+        selectedSegmentLayer.addTo(map);
+        button.text('Hide sample segments for this station');
+        showStatus('Showing selected sample segments for this station.');
+        return;
+      }
+
+      button.prop('disabled', true).text('Loading sample segments...');
+      showStatus('Loading selected sample segments for this station...');
+      $.getJSON('/api/pillar-points/selected', { station_id: stationId })
+        .done(function(data) {
+          if (!data || !Array.isArray(data.pillars) || data.count !== data.pillars.length) {
+            showStatus('The server returned an invalid selected-segment response.');
+            return;
+          }
+
+          selectedSegmentLayer.clearLayers();
+          const bounds = [];
+          let segmentCount = 0;
+          data.pillars.forEach(function(point) {
+            const coordinates = point.segment_coordinates;
+            if (Array.isArray(coordinates) && coordinates.length >= 2 &&
+                coordinates.every(coordinate =>
+                  Array.isArray(coordinate) && coordinate.length >= 2 &&
+                  Number.isFinite(Number(coordinate[0])) && Number.isFinite(Number(coordinate[1])))) {
+              const line = L.polyline(coordinates, {
+                color: '#c62828',
+                weight: 5,
+                opacity: 0.85,
+                smoothFactor: 1,
+              });
+              const popup = document.createElement('div');
+              popup.textContent = `${point.station_name || 'Station ' + point.station_id} — pillar ${point.pillar_point_id}`;
+              line.bindPopup(popup);
+              selectedSegmentLayer.addLayer(line);
+              coordinates.forEach(coordinate => bounds.push(coordinate));
+              segmentCount += 1;
+            }
+
+            if (Number.isFinite(Number(point.latitude)) && Number.isFinite(Number(point.longitude))) {
+              const marker = L.circleMarker([point.latitude, point.longitude], {
+                radius: 5,
+                color: '#6a1b9a',
+                weight: 2,
+                fillColor: '#ab47bc',
+                fillOpacity: 0.95,
+              });
+              const popup = document.createElement('div');
+              popup.textContent = `${point.station_name || 'Station ' + point.station_id} — pillar ${point.pillar_point_id}`;
+              marker.bindPopup(popup);
+              selectedSegmentLayer.addLayer(marker);
+              bounds.push([point.latitude, point.longitude]);
+            }
+          });
+
+          selectedSegmentsLoaded = true;
+          selectedSegmentLayer.addTo(map);
+          if (bounds.length) {
+            map.fitBounds(bounds, { padding: [24, 24] });
+          }
+          button.text('Hide sample segments for this station');
+          showStatus(`Showing ${segmentCount} selected segments from ${data.count} sample points.`);
+        })
+        .fail(function(xhr) {
+          const message = xhr.responseJSON && xhr.responseJSON.error
+            ? xhr.responseJSON.error
+            : 'Unable to load selected sample segments.';
+          showStatus(message);
+        })
+        .always(function() {
+          button.prop('disabled', false);
+          if (!map.hasLayer(selectedSegmentLayer)) {
+            button.text('Show sample segments for this station');
+          }
+        });
     }
 
     function loadRoadsFromDb(stationId) {
@@ -577,6 +675,10 @@
 
       $('#show-roads-db').on('click', function() {
         loadRoadsFromDb(stationId);
+      });
+
+      $('#show-selected-segments').on('click', function() {
+        loadSelectedSegments(stationId);
       });
 
       $('#clean-visualizations').on('click', function() {

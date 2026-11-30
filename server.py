@@ -5,6 +5,7 @@ from sqlalchemy import create_engine, text
 
 from collect_segments import collect_segments, collect_segment_for_point
 from db_config import get_database_url
+from pillar_selection import TARGET_PILLAR_COUNT, select_representative_pillars
 
 BASE_DIR = Path(__file__).resolve().parent
 app = Flask(__name__, static_folder=str(BASE_DIR / "static"), static_url_path="")
@@ -116,6 +117,62 @@ def api_station_roads_db(station_id):
             roads[pillar_key] = row.segment_data
 
     return jsonify({"roads": roads})
+
+
+@app.route("/api/pillar-points/selected")
+def api_selected_pillar_points():
+    station_id = request.args.get("station_id")
+
+    with engine.connect() as conn:
+        if station_id is not None:
+            station = conn.execute(
+                text("SELECT station_id FROM public.stations WHERE station_id::text = :station_id"),
+                {"station_id": station_id},
+            ).scalar_one_or_none()
+            if station is None:
+                abort(404, description=f"Station {station_id} not found")
+
+        result = conn.execute(
+            text(
+                "SELECT s.station_id, s.station_name, "
+                "s.latitude AS station_latitude, s.longitude AS station_longitude, "
+                "pp.id AS pillar_point_id, pp.latitude, pp.longitude, "
+                "pp.segment_data, pp.is_load "
+                "FROM public.station_pillar_relations spr "
+                "JOIN public.stations s ON s.station_id = spr.station_id "
+                "JOIN public.pillar_points pp ON pp.id = spr.pillar_point_id "
+                "ORDER BY spr.station_id, pp.id"
+            )
+        )
+        candidates = [dict(row._mapping) for row in result]
+
+    selected = select_representative_pillars(
+        candidates, target_total=TARGET_PILLAR_COUNT
+    )
+    if station_id is not None:
+        selected = [
+            point for point in selected if str(point["station_id"]) == station_id
+        ]
+
+    pillars = [
+        {
+            "station_id": str(point["station_id"]),
+            "station_name": point["station_name"] or "",
+            "pillar_point_id": int(point["pillar_point_id"]),
+            "latitude": point["latitude"],
+            "longitude": point["longitude"],
+            "segment_coordinates": point["segment_coordinates"],
+            "segment_valid": point["segment_valid"],
+        }
+        for point in selected
+    ]
+    return jsonify(
+        {
+            "target_total": TARGET_PILLAR_COUNT,
+            "count": len(pillars),
+            "pillars": pillars,
+        }
+    )
 
 
 @app.route("/api/road_segment")

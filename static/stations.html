@@ -65,6 +65,24 @@
       margin-top: 12px;
       color: #555;
     }
+    .sample-button {
+      width: 100%;
+      padding: 10px 12px;
+      border: 0;
+      border-radius: 6px;
+      background: #c62828;
+      color: #fff;
+      cursor: pointer;
+    }
+    .sample-button:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+    .map-legend {
+      margin-top: 8px;
+      font-size: 0.9rem;
+      color: #555;
+    }
   </style>
 </head>
 <body>
@@ -76,6 +94,11 @@
     <section class="sidebar">
       <h2>Stations</h2>
       <div class="message" id="status">Loading stations...</div>
+      <button id="toggle-selected-segments" class="sample-button" type="button" disabled>
+        Show 24 selected road segments
+      </button>
+      <div class="message" id="sample-status" aria-live="polite"></div>
+      <div class="map-legend">Purple markers and red lines show the selected traffic-sampling points and road segments.</div>
       <ul id="station-list"></ul>
     </section>
     <div id="map"></div>
@@ -90,6 +113,9 @@
     }).addTo(map);
 
     let bounds = [];
+    let selectedBounds = [];
+    let selectedSegmentsLoaded = false;
+    const selectedSegmentsLayer = L.layerGroup();
 
     function showMessage(text) {
       $('#status').text(text);
@@ -115,6 +141,104 @@
       bounds.push([station.latitude, station.longitude]);
     }
 
+    function selectedPointPopup(point) {
+      const content = document.createElement('div');
+      content.textContent = `${point.station_name || 'Station ' + point.station_id} — pillar ${point.pillar_point_id}`;
+      return content;
+    }
+
+    function drawSelectedSegments(data) {
+      selectedSegmentsLayer.clearLayers();
+      selectedBounds = [];
+      let segmentCount = 0;
+
+      data.pillars.forEach((point) => {
+        const coordinates = point.segment_coordinates;
+        if (Array.isArray(coordinates) && coordinates.length >= 2 &&
+            coordinates.every((coordinate) =>
+              Array.isArray(coordinate) && coordinate.length >= 2 &&
+              Number.isFinite(Number(coordinate[0])) && Number.isFinite(Number(coordinate[1])))) {
+          const line = L.polyline(coordinates, {
+            color: '#c62828',
+            weight: 5,
+            opacity: 0.85,
+            smoothFactor: 1,
+          }).bindPopup(selectedPointPopup(point));
+          selectedSegmentsLayer.addLayer(line);
+          coordinates.forEach((coordinate) => selectedBounds.push(coordinate));
+          segmentCount += 1;
+        }
+
+        if (Number.isFinite(Number(point.latitude)) && Number.isFinite(Number(point.longitude))) {
+          const marker = L.circleMarker([point.latitude, point.longitude], {
+            radius: 5,
+            color: '#6a1b9a',
+            weight: 2,
+            fillColor: '#ab47bc',
+            fillOpacity: 0.95,
+          }).bindPopup(selectedPointPopup(point));
+          selectedSegmentsLayer.addLayer(marker);
+          selectedBounds.push([point.latitude, point.longitude]);
+        }
+      });
+
+      selectedSegmentsLoaded = true;
+      selectedSegmentsLayer.addTo(map);
+      if (selectedBounds.length) {
+        map.fitBounds(selectedBounds, { padding: [24, 24] });
+      }
+      $('#toggle-selected-segments').text('Hide selected road segments');
+      $('#sample-status').text(
+        `Showing ${segmentCount} road segments from ${data.count} selected points.`
+      );
+    }
+
+    function toggleSelectedSegments() {
+      const button = $('#toggle-selected-segments');
+      if (map.hasLayer(selectedSegmentsLayer)) {
+        map.removeLayer(selectedSegmentsLayer);
+        button.text('Show 24 selected road segments');
+        $('#sample-status').text('Selected road segments hidden.');
+        if (bounds.length) {
+          map.fitBounds(bounds, { padding: [20, 20] });
+        }
+        return;
+      }
+
+      if (selectedSegmentsLoaded) {
+        selectedSegmentsLayer.addTo(map);
+        if (selectedBounds.length) {
+          map.fitBounds(selectedBounds, { padding: [24, 24] });
+        }
+        button.text('Hide selected road segments');
+        $('#sample-status').text('Showing the selected road-segment sample.');
+        return;
+      }
+
+      button.prop('disabled', true).text('Loading selected segments...');
+      $('#sample-status').text('Loading the balanced 24-point sample...');
+      $.getJSON('/api/pillar-points/selected')
+        .done(function(data) {
+          if (!data || !Array.isArray(data.pillars) || data.count !== data.pillars.length) {
+            $('#sample-status').text('The server returned an invalid selected-segment response.');
+            return;
+          }
+          drawSelectedSegments(data);
+        })
+        .fail(function(xhr) {
+          const message = xhr.responseJSON && xhr.responseJSON.error
+            ? xhr.responseJSON.error
+            : 'Unable to load the selected road segments.';
+          $('#sample-status').text(message);
+        })
+        .always(function() {
+          button.prop('disabled', false);
+          if (!map.hasLayer(selectedSegmentsLayer)) {
+            button.text('Show 24 selected road segments');
+          }
+        });
+    }
+
     function drawStations(stations) {
       if (!stations || stations.length === 0) {
         showMessage('No stations found in the database.');
@@ -130,10 +254,12 @@
       if (bounds.length) {
         map.fitBounds(bounds, { padding: [20, 20] });
       }
+      $('#toggle-selected-segments').prop('disabled', false);
       showMessage(`Loaded ${stations.length} station${stations.length === 1 ? '' : 's'}.`);
     }
 
     $(function () {
+      $('#toggle-selected-segments').on('click', toggleSelectedSegments);
       $.getJSON('/api/stations')
         .done(drawStations)
         .fail(function () {
