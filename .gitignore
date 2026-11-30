@@ -3,4 +3,8 @@
 :Zone.Identifier
 .env_local:Zone.Identifier
 venv/
-__pycache__
+.log
+__pycache__/
+catboost_info/
+loader_openaq_sensor_hours.log
+output/
