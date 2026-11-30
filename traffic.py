@@ -3,6 +3,7 @@ from pathlib import Path
 import os
 from dotenv import load_dotenv
 from parser import parse_numeric
+import logging
 
 # Load local .env for development only
 env_path = Path(__file__).resolve().parent / ".env_local"
@@ -13,18 +14,43 @@ TOMTOM_TOKEN = os.environ.get("TOMTOM_TOKEN")
 if not TOMTOM_TOKEN:
     raise ValueError("TOMTOM_TOKEN is not set in environment variables!")
 
-
+logger = logging.getLogger(__name__)
 
 def json_data(lat, lon):
-    URL = "https://api.tomtom.com/traffic/services/4/flowSegmentData/absolute/10/json?key={TOMTOM_TOKEN}&point={lat},{lon}"
+    URL = "https://api.tomtom.com/traffic/services/4/flowSegmentData/absolute/10/json"
+
     try:
-        response = requests.get(URL.format(TOMTOM_TOKEN = TOMTOM_TOKEN, lat = lat, lon = lon))
+        response = requests.get(
+            URL,
+            params={
+                "key": TOMTOM_TOKEN,
+                "point": f"{lat},{lon}"
+            },
+            timeout=15
+        )
+
         if response.status_code != 200:
+            logger.error(
+                f"TomTom API error | "
+                f"Status: {response.status_code} | "
+                f"Point: ({lat}, {lon}) | "
+                f"Response: {response.text[:2000]}"
+            )
             return None
+
         return response.json()
-    except:
+
+    except requests.exceptions.RequestException:
+        logger.exception(
+            f"TomTom request exception for ({lat}, {lon})"
+        )
         return None
 
+    except ValueError:
+        logger.exception(
+            f"TomTom returned invalid JSON for ({lat}, {lon})"
+        )
+        return None
 
 
 def extract_tomtom_coords(response_json):

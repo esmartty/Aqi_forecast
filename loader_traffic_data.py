@@ -37,15 +37,46 @@ def fetch_traffic_for_point(lat, lon):
     
     Returns dict with parsed traffic metrics or None on error.
     """
+
+#TomTom debug
     try:
         response = json_data(lat, lon)
+
         if response is None:
+            logger.warning(
+                f"Empty response for point ({lat}, {lon})"
+            )
             return None
-        
+
         metrics = parse_traffic_metrics(response)
         return metrics
-    except Exception as e:
-        logger.warning(f"Error fetching traffic data for point ({lat}, {lon}): {e}")
+
+    except requests.exceptions.HTTPError as e:
+        http_response = e.response
+
+        if http_response is not None:
+            logger.error(
+                f"TomTom HTTP error: "
+                f"status={http_response.status_code}, "
+                f"body={http_response.text[:2000]}, "
+                f"headers={{'Retry-After': "
+                f"{http_response.headers.get('Retry-After')}}}"
+            )
+        else:
+            logger.exception("TomTom HTTP error without response")
+
+        return None
+
+    except requests.exceptions.RequestException:
+        logger.exception(
+            f"TomTom request failed for ({lat}, {lon})"
+        )
+        return None
+
+    except Exception:
+        logger.exception(
+            f"Unexpected error for point ({lat}, {lon})"
+        )
         return None
 
 
