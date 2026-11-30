@@ -26,7 +26,7 @@ def run_loader(loader_func, *args):
 
             loader_func(connection, *args)
 
-        logger.info(f"{loader_func.__name__} transaction committed successfully")
+        logger.info(f"{loader_func.__name__} transaction committed")
 
     except Exception as e:
         logger.exception(f"{loader_func.__name__} transaction rolled back due to error: {e}")
@@ -38,7 +38,7 @@ def main():
     run_loader(loader_station_data.insert_stations, station_id_list)
     run_loader(loader_aqi_historical_data.insert_aqi_data, station_id_list)
     run_loader(loader_forecast_data.insert_forecast_data, station_id_list)
-    #run_loader(loader_traffic_data.insert_traffic_data)
+    run_loader(loader_traffic_data.insert_traffic_data)
     run_loader(loader_open_meteo_weather_forecast_data.run_weather_data_load, ENVIRONMENT)
 
 

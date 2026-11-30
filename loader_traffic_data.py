@@ -7,10 +7,11 @@ logger = logging.getLogger(__name__)
 
 
 def query_pillar_points(connection):
-    """Fetch all pillar_points from the database."""
+    """Fetch enabled pillar_points from the database."""
     sql = text("""
         SELECT id, latitude, longitude 
         FROM public.pillar_points
+        WHERE is_load = TRUE
         ORDER BY id
     """)
     
@@ -38,46 +39,16 @@ def fetch_traffic_for_point(lat, lon):
     Returns dict with parsed traffic metrics or None on error.
     """
 
-#TomTom debug
     try:
-        response = json_data(lat, lon)
+            response = json_data(lat, lon)
 
-        if response is None:
-            logger.warning(
-                f"Empty response for point ({lat}, {lon})"
-            )
-            return None
-
-        metrics = parse_traffic_metrics(response)
-        return metrics
-
-    except requests.exceptions.HTTPError as e:
-        http_response = e.response
-
-        if http_response is not None:
-            logger.error(
-                f"TomTom HTTP error: "
-                f"status={http_response.status_code}, "
-                f"body={http_response.text[:2000]}, "
-                f"headers={{'Retry-After': "
-                f"{http_response.headers.get('Retry-After')}}}"
-            )
-        else:
-            logger.exception("TomTom HTTP error without response")
-
-        return None
-
-    except requests.exceptions.RequestException:
-        logger.exception(
-            f"TomTom request failed for ({lat}, {lon})"
-        )
-        return None
-
-    except Exception:
-        logger.exception(
-            f"Unexpected error for point ({lat}, {lon})"
-        )
-        return None
+            if response is None:
+                return None
+            
+            metrics = parse_traffic_metrics(response)
+            return metrics
+    except Exception as e:
+        logger.warning(f"Error fetching traffic data for point ({lat}, {lon}): {e}")
 
 
 def insert_traffic_data(connection):
@@ -95,7 +66,7 @@ def insert_traffic_data(connection):
         return
     
     if not pillar_points:
-        logger.warning("No pillar_points found in database")
+        logger.warning("No enabled pillar points found; skipping traffic data load")
         return
     
     # Get current date and hour for all records
